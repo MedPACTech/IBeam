@@ -21,6 +21,9 @@ internal sealed class ApiCredentialEntity : ITableEntity
     public string SecretHash { get; set; } = string.Empty;
     public string RoleNamesCsv { get; set; } = string.Empty;
     public string RoleIdsCsv { get; set; } = string.Empty;
+
+    /// <summary>JSON array of restrictions. Absent on rows written before 2.18.0, which are unrestricted.</summary>
+    public string? RestrictionsJson { get; set; }
     public DateTimeOffset CreatedUtc { get; set; }
     public string? CreatedByUserId { get; set; }
     public DateTimeOffset? ExpiresUtc { get; set; }

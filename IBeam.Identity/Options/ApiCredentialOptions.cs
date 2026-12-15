@@ -19,6 +19,13 @@ public sealed class ApiCredentialOptions
     /// </summary>
     public UnenforcedScopeHandling UnenforcedScopeHandling { get; set; } = UnenforcedScopeHandling.Warn;
 
+    /// <summary>
+    /// Migration bridge for ceilings stored as role names before credentials had restrictions, such as
+    /// <c>library-read:</c>. A role name starting with one of these prefixes is also emitted as a
+    /// restriction claim. Its role claims are unchanged, so existing readers keep working. Empty by default.
+    /// </summary>
+    public List<string> RestrictionRoleNamePrefixes { get; set; } = [];
+
     public List<string> DeniedCredentialRoleNames { get; set; } =
     [
         "Owner",
@@ -46,6 +53,13 @@ public sealed class ApiCredentialOptions
             .Select(x => x.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+        RestrictionRoleNamePrefixes = (RestrictionRoleNamePrefixes ?? [])
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Select(x => x.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (RestrictionRoleNamePrefixes.Any(x => !x.EndsWith(':')))
+            throw new InvalidOperationException($"{SectionName}:{nameof(RestrictionRoleNamePrefixes)} entries must end with ':', for example 'library-read:'.");
 
         RoleCatalog = RoleCatalog
             .Where(x => !string.IsNullOrWhiteSpace(x.Name))

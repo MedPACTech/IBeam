@@ -374,6 +374,7 @@ public sealed class ApiCredentialsController : ControllerBase
             AgentKey = auth.Credential.AgentKey,
             RoleNames = auth.Credential.RoleNames,
             RoleIds = auth.Credential.RoleIds,
+            Restrictions = auth.Credential.Restrictions ?? Array.Empty<string>(),
             ExpiresUtc = auth.Credential.ExpiresUtc,
             ApiSubjectType = "credential"
         });
