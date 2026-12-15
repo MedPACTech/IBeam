@@ -21,7 +21,11 @@ public static class AiServicesServiceCollectionExtensions
             handler: (context, _, _) => ValueTask.FromResult<object?>(BuildAgentUserMe(context)));
         configureTools?.Invoke(builder);
 
-        services.TryAddScoped<IAgentToolAccessPolicy, DefaultAgentToolAccessPolicy>();
+        // Access policies are additive: AgentMcpService consults every registered IAgentToolAccessPolicy
+        // and denies if any denies. The default required-scope check is always part of that set,
+        // whatever an app registers and in whatever order. TryAddEnumerable only avoids a duplicate
+        // when the app already registered DefaultAgentToolAccessPolicy itself.
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IAgentToolAccessPolicy, DefaultAgentToolAccessPolicy>());
         services.TryAddScoped<IAgentMcpService, AgentMcpService>();
         services.AddSingleton<IAgentToolCatalog>(builder.Build());
 

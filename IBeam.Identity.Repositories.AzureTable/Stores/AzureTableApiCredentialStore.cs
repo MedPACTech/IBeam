@@ -98,6 +98,7 @@ public sealed class AzureTableApiCredentialStore : IApiCredentialStore
                     entity.AllowedAgentKeysCsv = JoinStrings(credential.AllowedAgentKeys ?? Array.Empty<string>());
                     entity.RoleIdsCsv = JoinGuids(credential.RoleIds);
                     entity.RoleNamesCsv = JoinStrings(credential.RoleNames);
+                    entity.RestrictionsJson = SerializeRestrictions(credential.Restrictions);
                     entity.ExpiresUtc = credential.ExpiresUtc;
                     await IdentityTenantPurgePartition.Update(Table(), entity, entity.ETag, TableUpdateMode.Replace, _opts.RequireTenantPurgeFencing, ct).ConfigureAwait(false);
                     return Map(entity);
@@ -309,6 +310,7 @@ public sealed class AzureTableApiCredentialStore : IApiCredentialStore
             SecretHash = credential.SecretHash,
             RoleNamesCsv = JoinStrings(credential.RoleNames),
             RoleIdsCsv = JoinGuids(credential.RoleIds),
+            RestrictionsJson = SerializeRestrictions(credential.Restrictions),
             CreatedUtc = credential.CreatedUtc,
             CreatedByUserId = credential.CreatedByUserId?.ToString("D"),
             ExpiresUtc = credential.ExpiresUtc,
@@ -343,7 +345,41 @@ public sealed class AzureTableApiCredentialStore : IApiCredentialStore
             IsDeleted: entity.IsDeleted,
             Description: entity.Description,
             AgentDisplayName: entity.AgentDisplayName,
-            AllowedAgentKeys: SplitStrings(entity.AllowedAgentKeysCsv));
+            AllowedAgentKeys: SplitStrings(entity.AllowedAgentKeysCsv),
+            Restrictions: DeserializeRestrictions(entity.RestrictionsJson));
+
+    // Restrictions are stored as JSON rather than CSV so a value can never be split ambiguously.
+    // Null keeps the column absent for unrestricted credentials, as on rows written before 2.18.0.
+    private static string? SerializeRestrictions(IReadOnlyList<string>? restrictions)
+    {
+        var values = (restrictions ?? Array.Empty<string>())
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Select(x => x.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        return values.Length == 0 ? null : System.Text.Json.JsonSerializer.Serialize(values);
+    }
+
+    // Unreadable stored data fails closed: it becomes the marker that resolves to "permits nothing",
+    // rather than throwing on the authentication path or reading as unrestricted.
+    private static IReadOnlyList<string> DeserializeRestrictions(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return Array.Empty<string>();
+
+        try
+        {
+            var values = System.Text.Json.JsonSerializer.Deserialize<string?[]>(json);
+            if (values is null)
+                return [ApiCredentialRestrictions.UnreadableMarker];
+
+            return values.Select(x => string.IsNullOrWhiteSpace(x) ? ApiCredentialRestrictions.UnreadableMarker : x.Trim()).ToList();
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return [ApiCredentialRestrictions.UnreadableMarker];
+        }
+    }
 
     private static string JoinStrings(IEnumerable<string> values)
         => string.Join(",", values.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Distinct(StringComparer.OrdinalIgnoreCase));

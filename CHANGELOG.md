@@ -1,6 +1,27 @@
 # Changelog
 
-## 2.17.0 - 2026-10-28
+## 2.18.0 - 2026-12-15
+
+Minor release with documented behaviour changes. Read `docs/releases/2.18.0.md` before upgrading.
+Apps can now narrow a credential's access without reimplementing IBeam's checks or depending on its
+implementation types.
+
+- **Enforceable scope catalog (IBM-0153).** One public grant matcher, `IBeam.Ai.CredentialGrantClaims`,
+  used by the MCP route, agent tools and the new `RequireApiCredentialScope` /
+  `AddApiCredentialScopePolicy` route helpers. The two drifted claim-type lists are reconciled (the
+  MCP route now also reads `permission`/`permissions`). A startup check reports app-registered catalog
+  entries that no endpoint policy requires (`UnenforcedScopeHandling`: Warn by default, Fail, Ignore).
+- **Additive agent-tool policies (IBM-0151).** `AgentMcpService` consults every registered
+  `IAgentToolAccessPolicy` and denies if any denies; the default required-scope check always runs and
+  registration order no longer matters. *Behaviour change:* registering your own policy no longer
+  replaces the default. Apps that wrapped the default keep working.
+- **Typed credential restrictions (IBM-0152).** Ceilings such as `library-read:private`, stored and
+  returned separately from roles and carried as `api_restriction` claims that can never satisfy a grant.
+  IBeam resolves them fail-closed (per-dimension intersection; contradiction or unreadable data permits
+  nothing). An opt-in `RestrictionRoleNamePrefixes` bridge migrates ceilings stored as role names.
+  *Upgrade every host that writes the credential table before assigning restrictions.*
+
+
 
 IBeam 2.17.0 extends the Management API with ownership safety, independently authorized
 commercial and app operations, tenant export/purge hooks, committed membership events,

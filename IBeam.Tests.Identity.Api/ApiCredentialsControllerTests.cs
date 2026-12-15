@@ -158,6 +158,57 @@ public sealed class ApiCredentialsControllerTests
         CollectionAssert.Contains(entries.Select(x => x.Key).ToList(), "mcp");
     }
 
+    [TestMethod]
+    public async Task KeyHolder_CannotChangeRestrictions_EvenWithTheManagePermission()
+    {
+        // IBM-0152: a restriction is a ceiling the holder cannot raise. Credential management requires a
+        // human administrator, so an API-key principal is refused before the update is attempted, even
+        // when its own grants include the key-management permission.
+        var credentialId = Guid.NewGuid();
+        var sut = CreateController(
+        [
+            new Claim("tid", TenantId.ToString("D")),
+            new Claim("uid", credentialId.ToString("D")),
+            new Claim("api_credential_id", credentialId.ToString("D")),
+            new Claim("api_subject_type", "credential"),
+            new Claim("principal_type", "api-credential"),
+            new Claim("role", "admin"),
+            new Claim("permission", "identity.apikeys.manage"),
+            new Claim("api_restriction", "library-read:private")
+        ],
+        new IBeamAccessControlOptions
+        {
+            ApiCredentialManagementPermissionNames = ["identity.apikeys.manage"]
+        });
+
+        var result = await sut.UpdateForTenant(
+            TenantId,
+            credentialId,
+            new UpdateApiCredentialRequest { DisplayName = "Worker", Restrictions = [] },
+            CancellationToken.None);
+
+        Assert.IsInstanceOfType<ObjectResult>(result);
+        Assert.AreEqual(StatusCodes.Status403Forbidden, ((ObjectResult)result).StatusCode);
+    }
+
+    [TestMethod]
+    public async Task HumanAdministrator_CanSetRestrictions()
+    {
+        var sut = CreateController([
+            new Claim("tid", TenantId.ToString("D")),
+            new Claim("uid", UserId.ToString("D")),
+            new Claim("role", "admin")
+        ]);
+
+        var result = await sut.UpdateForTenant(
+            TenantId,
+            Guid.NewGuid(),
+            new UpdateApiCredentialRequest { DisplayName = "Worker", Restrictions = ["library-read:public"] },
+            CancellationToken.None);
+
+        Assert.IsInstanceOfType<OkObjectResult>(result);
+    }
+
     private static ApiCredentialsController CreateController(
         IEnumerable<Claim> claims,
         IBeamAccessControlOptions? accessOptions = null)
