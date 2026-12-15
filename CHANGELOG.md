@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.18.0 - Unreleased
+## 2.18.0 - 2026-12-15
 
 Minor release with documented behaviour changes. Read `docs/releases/2.18.0.md` before upgrading.
 Apps can now narrow a credential's access without reimplementing IBeam's checks or depending on its
