@@ -62,7 +62,9 @@ var tool = new AgentToolDefinition(
 
 ## Access Control
 
-The core package only defines the policy contract. The default service package policy checks authenticated claims for required scopes/roles/permissions. Applications can replace `IAgentToolAccessPolicy` to call IBeam AccessControl, Licensing, Identity, or a custom authorization system.
+The core package only defines the policy contract. The default service package policy checks authenticated claims for required scopes/roles/permissions using `CredentialGrantClaims`. Policies are additive: applications register more `IAgentToolAccessPolicy` implementations to call IBeam AccessControl, Licensing, Identity, or a custom authorization system, and a tool is allowed only when every registered policy allows it.
+
+`CredentialGrantClaims` is the public grant matcher shared by the MCP route requirement, `RequireApiCredentialScope` and the default tool policy. Use it rather than re-deriving claim types and delimiters.
 
 ## Data Storage
 
