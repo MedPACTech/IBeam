@@ -11,6 +11,14 @@ public sealed class ApiCredentialOptions
     public string AuthorizationSchemeName { get; set; } = "ApiKey";
     public List<ApiCredentialRoleCatalogEntryOptions> RoleCatalog { get; set; } = [];
     public List<ApiScopeCatalogEntryOptions> ScopeCatalog { get; set; } = [];
+
+    /// <summary>
+    /// What happens at startup when an app-registered <see cref="ScopeCatalog"/> entry is not required
+    /// by any endpoint policy (for example through <c>RequireApiCredentialScope</c>). Such an entry can
+    /// be ticked on a key but restricts nothing. Defaults to <see cref="UnenforcedScopeHandling.Warn"/>.
+    /// </summary>
+    public UnenforcedScopeHandling UnenforcedScopeHandling { get; set; } = UnenforcedScopeHandling.Warn;
+
     public List<string> DeniedCredentialRoleNames { get; set; } =
     [
         "Owner",
@@ -66,6 +74,19 @@ public sealed class ApiCredentialOptions
         => string.IsNullOrWhiteSpace(value) ? fallback : value.Trim();
 }
 
+/// <summary>How the Identity API treats scope-catalog entries that no endpoint policy enforces.</summary>
+public enum UnenforcedScopeHandling
+{
+    /// <summary>Log a startup warning naming each unenforced entry. The host still starts.</summary>
+    Warn = 0,
+
+    /// <summary>Fail startup while any app-registered entry is unenforced.</summary>
+    Fail = 1,
+
+    /// <summary>Do not check. The catalog is then advisory for entries the app does not enforce.</summary>
+    Ignore = 2
+}
+
 public sealed class ApiScopeCatalogEntryOptions
 {
     public string Key { get; set; } = string.Empty;
@@ -107,6 +128,12 @@ public sealed class ApiCredentialOptionsBuilder
     }
 
     public ApiCredentialScopeCatalogBuilder Scopes { get; }
+
+    public UnenforcedScopeHandling UnenforcedScopeHandling
+    {
+        get => _options.UnenforcedScopeHandling;
+        set => _options.UnenforcedScopeHandling = value;
+    }
 }
 
 public sealed class ApiCredentialScopeCatalogBuilder

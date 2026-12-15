@@ -18,6 +18,7 @@ using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.Tokens;
 using IBeam.Identity.Services.Tokens;
 
@@ -155,6 +156,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IAuthorizationHandler, RequireRoleIdsAuthorizationHandler>();
         services.AddScoped<IAuthorizationHandler, AccessControlAuthorizationHandler>();
         services.TryAddScoped<IIBeamCurrentAccessControlService, IBeamCurrentAccessControlService>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, ApiCredentialScopeEnforcementDiagnostics>());
 
         return services;
     }
