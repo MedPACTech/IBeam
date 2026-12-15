@@ -14,20 +14,24 @@ internal sealed class IBeamMcpScopeAuthorizationHandler(
         AuthorizationHandlerContext context,
         IBeamMcpScopeRequirement requirement)
     {
-        var requiredScope = string.IsNullOrWhiteSpace(options.Value.RequiredScope)
-            ? IBeamMcpAuthenticationDefaults.DefaultRequiredScope
-            : options.Value.RequiredScope.Trim();
-
-        if (McpOAuthClaims.HasValue(context.User, requiredScope))
+        if (CredentialGrantClaims.HasGrant(context.User, ResolveRequiredScope(options.Value)))
             context.Succeed(requirement);
 
         return Task.CompletedTask;
     }
+
+    internal static string ResolveRequiredScope(IBeamMcpOAuthOptions options)
+        => string.IsNullOrWhiteSpace(options.RequiredScope)
+            ? IBeamMcpAuthenticationDefaults.DefaultRequiredScope
+            : options.RequiredScope.Trim();
 }
 
 internal static class McpOAuthClaims
 {
-    private static readonly string[] ScopeClaimTypes =
+    // Canonicalisation only: copies prefixed scope values from OAuth role/scope claims onto "role"
+    // and "scope" so routes see one shape. Matching is CredentialGrantClaims' job. Permission claims
+    // are deliberately not copied here, so a permission is never promoted into a role claim.
+    private static readonly string[] CanonicalizedClaimTypes =
     [
         ClaimTypes.Role,
         "role",
@@ -37,19 +41,11 @@ internal static class McpOAuthClaims
         "scp"
     ];
 
-    public static bool HasValue(ClaimsPrincipal principal, string expected)
-    {
-        return principal.Claims
-            .Where(claim => ScopeClaimTypes.Contains(claim.Type, StringComparer.OrdinalIgnoreCase))
-            .SelectMany(claim => Split(claim.Value))
-            .Any(value => string.Equals(value, expected, StringComparison.OrdinalIgnoreCase));
-    }
-
     public static void Normalize(ClaimsIdentity identity)
     {
         var canonical = identity.Claims
-            .Where(claim => ScopeClaimTypes.Contains(claim.Type, StringComparer.OrdinalIgnoreCase))
-            .SelectMany(claim => Split(claim.Value))
+            .Where(claim => CanonicalizedClaimTypes.Contains(claim.Type, StringComparer.OrdinalIgnoreCase))
+            .SelectMany(claim => CredentialGrantClaims.SplitClaimValue(claim.Value))
             .Concat(identity.FindAll("tool").Select(claim => $"tool:{claim.Value}"))
             .Where(value => value.Contains(':', StringComparison.Ordinal))
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -62,12 +58,5 @@ internal static class McpOAuthClaims
             if (!identity.HasClaim("scope", value))
                 identity.AddClaim(new Claim("scope", value));
         }
-    }
-
-    private static IEnumerable<string> Split(string? value)
-    {
-        return string.IsNullOrWhiteSpace(value)
-            ? []
-            : value.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 }

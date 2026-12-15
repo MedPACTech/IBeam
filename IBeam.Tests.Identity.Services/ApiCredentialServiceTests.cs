@@ -357,6 +357,128 @@ public sealed class ApiCredentialServiceTests
         Assert.IsTrue(activated.IsActive);
     }
 
+    [TestMethod]
+    public async Task CreateAsync_StoresNormalizedRestrictionsSeparatelyFromRoles()
+    {
+        var fixture = CreateFixture();
+
+        var result = await fixture.Service.CreateAsync(
+            TenantId,
+            new CreateApiCredentialRequest
+            {
+                DisplayName = "Public reader",
+                RoleNames = ["api-scope:library"],
+                Restrictions = [" Library-Read:PUBLIC ", "library-read:public"]
+            },
+            Guid.NewGuid());
+
+        CollectionAssert.AreEqual(new[] { "library-read:public" }, result.Credential.Restrictions!.ToArray());
+        CollectionAssert.DoesNotContain(result.Credential.RoleNames.ToList(), "library-read:public");
+        var stored = await fixture.Store.GetAsync(TenantId, result.Credential.Id);
+        CollectionAssert.AreEqual(new[] { "library-read:public" }, stored!.Restrictions!.ToArray());
+    }
+
+    [TestMethod]
+    public async Task CreateAsync_RejectsMalformedRestriction()
+    {
+        var fixture = CreateFixture();
+
+        await Assert.ThrowsExactlyAsync<IdentityValidationException>(() => fixture.Service.CreateAsync(
+            TenantId,
+            new CreateApiCredentialRequest { DisplayName = "Bad", Restrictions = ["no-separator"] },
+            Guid.NewGuid()));
+    }
+
+    [TestMethod]
+    public async Task UpdateAsync_WithoutRestrictions_KeepsThem_AndAnEmptyListClearsThem()
+    {
+        var fixture = CreateFixture();
+        var created = await fixture.Service.CreateAsync(
+            TenantId,
+            new CreateApiCredentialRequest { DisplayName = "Key", Restrictions = ["library-read:private"] },
+            Guid.NewGuid());
+
+        var kept = await fixture.Service.UpdateAsync(TenantId, created.Credential.Id, new UpdateApiCredentialRequest
+        {
+            DisplayName = "Renamed",
+            RoleNames = ["api-scope:library", "api-scope:workspaces"]
+        });
+        CollectionAssert.AreEqual(new[] { "library-read:private" }, kept.Restrictions!.ToArray());
+
+        var cleared = await fixture.Service.UpdateAsync(TenantId, created.Credential.Id, new UpdateApiCredentialRequest
+        {
+            DisplayName = "Renamed",
+            Restrictions = []
+        });
+        Assert.IsEmpty(cleared.Restrictions!);
+    }
+
+    [TestMethod]
+    public async Task RoleAndAccessUpdates_NeverChangeRestrictions()
+    {
+        var fixture = CreateFixture();
+        var created = await fixture.Service.CreateAsync(
+            TenantId,
+            new CreateApiCredentialRequest { DisplayName = "Key", Restrictions = ["library-read:private"] },
+            Guid.NewGuid());
+
+        await fixture.Service.UpdateRolesAsync(TenantId, created.Credential.Id, new UpdateApiCredentialRolesRequest
+        {
+            RoleNames = ["api-scope:everything"]
+        });
+        await fixture.Service.UpdateAccessAsync(TenantId, created.Credential.Id, new UpdateApiCredentialAccessRequest
+        {
+            ApiScopes = ["library", "workspaces"],
+            ToolScopes = ["mcp"]
+        });
+
+        var stored = await fixture.Store.GetAsync(TenantId, created.Credential.Id);
+        CollectionAssert.AreEqual(new[] { "library-read:private" }, stored!.Restrictions!.ToArray());
+    }
+
+    [TestMethod]
+    public async Task AuthenticatedKey_CarriesRestrictionsOnTheirOwnClaimType()
+    {
+        var fixture = CreateFixture();
+        var created = await fixture.Service.CreateAsync(
+            TenantId,
+            new CreateApiCredentialRequest
+            {
+                DisplayName = "Key",
+                RoleNames = ["api-scope:library"],
+                Restrictions = ["library-read:private"]
+            },
+            Guid.NewGuid());
+
+        var auth = await fixture.Authenticator.AuthenticateAsync(created.ApiKey, "127.0.0.1");
+        var principal = auth.Principal!;
+
+        CollectionAssert.AreEqual(
+            new[] { "library-read:private" },
+            principal.FindAll(ApiCredentialRestrictions.ClaimType).Select(c => c.Value).ToArray());
+        Assert.IsFalse(principal.Claims.Any(c => c.Type != ApiCredentialRestrictions.ClaimType && c.Value == "library-read:private"),
+            "A restriction must not appear on any grant claim.");
+        var ceiling = ApiCredentialRestrictions.FromPrincipal(principal);
+        Assert.IsTrue(ceiling.Permits("library-read", "private"));
+        Assert.IsFalse(ceiling.Permits("library-read", "public"));
+    }
+
+    [TestMethod]
+    public async Task KeyWithoutRestrictions_AuthenticatesExactlyAsBefore()
+    {
+        var fixture = CreateFixture();
+        var created = await fixture.Service.CreateAsync(
+            TenantId,
+            new CreateApiCredentialRequest { DisplayName = "Key", RoleNames = ["api-scope:library"] },
+            Guid.NewGuid());
+
+        var principal = (await fixture.Authenticator.AuthenticateAsync(created.ApiKey, "127.0.0.1")).Principal!;
+
+        Assert.IsFalse(principal.HasClaim(c => c.Type == ApiCredentialRestrictions.ClaimType));
+        Assert.IsFalse(ApiCredentialRestrictions.FromPrincipal(principal).HasRestrictions);
+        Assert.IsEmpty(created.Credential.Restrictions!);
+    }
+
     private static Fixture CreateFixture(
         RecordingServiceOperationExecutor? operations = null,
         IAgentUserResolver? agentUsers = null)

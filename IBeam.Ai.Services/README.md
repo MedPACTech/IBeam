@@ -56,21 +56,33 @@ For ASP.NET Core endpoint wiring, use `IBeam.Ai.Api`.
 
 ## Default Tool Access
 
-`DefaultAgentToolAccessPolicy` allows authenticated callers when a tool has no required scopes. When `RequiredScopes` are present, it checks common claim types:
+`DefaultAgentToolAccessPolicy` allows authenticated callers when a tool has no required scopes. When `RequiredScopes` are present, the caller must hold at least one of them, matched by `IBeam.Ai.CredentialGrantClaims` (the same matcher the MCP route and `RequireApiCredentialScope` use) against these claim types:
 
 ```text
-role, roles, scope, scopes, scp, permission, permissions
+http://schemas.microsoft.com/ws/2008/06/identity/claims/role, role, roles, scope, scopes, scp, permission, permissions
 ```
 
-Values may be comma- or space-separated.
+Values may be comma- or space-separated and compare case-insensitively.
 
-## Custom Access Policy
+## Adding Access Rules
 
-Replace `IAgentToolAccessPolicy` when module access needs app-specific rules:
+Access policies are **additive**. `AgentMcpService` consults every registered `IAgentToolAccessPolicy` for `tools/list` and `tools/call`, and a tool is offered and callable only if all of them allow it. The first policy that denies supplies the reason returned to the caller. The default required-scope check is always one of them, so an app adds a rule with a plain registration, in any order relative to `AddIBeamAiMcp`/`AddIBeamAiServices`:
 
 ```csharp
 builder.Services.AddScoped<IAgentToolAccessPolicy, AppAgentToolAccessPolicy>();
 ```
+
+A denied tool is not offered to the model at all (`tools/list`), not just refused when called. If no policy is registered, every tool is denied.
+
+Before 2.18.0 there was a single policy, and registering your own replaced the default. If you relied on that to drop the required-scope check, the default now runs as well. Remove it deliberately after composing the AI services:
+
+```csharp
+builder.Services.AddIBeamAiMcp(tools => /* ... */);
+builder.Services.RemoveAll<IAgentToolAccessPolicy>();          // drops the default too
+builder.Services.AddScoped<IAgentToolAccessPolicy, AppAgentToolAccessPolicy>();
+```
+
+Apps that wrapped the default (registered `DefaultAgentToolAccessPolicy` themselves and called it from their own policy) keep working unchanged; the default is then simply evaluated twice. They can drop the wrapper and the concrete registration.
 
 Example custom policy shape:
 

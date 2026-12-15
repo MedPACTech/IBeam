@@ -26,7 +26,7 @@ public sealed class AzureTableApiCredentialStore : IApiCredentialStore
         try
         {
             var entity = Map(credential);
-            await Table().AddEntityAsync(entity, ct).ConfigureAwait(false);
+            await IdentityTenantPurgePartition.Add(Table(), entity, _opts.RequireTenantPurgeFencing, ct).ConfigureAwait(false);
             return Map(entity);
         }
         catch (Exception ex)
@@ -39,6 +39,7 @@ public sealed class AzureTableApiCredentialStore : IApiCredentialStore
     {
         try
         {
+            if (await IdentityTenantPurgePartition.HasTenantFence(_serviceClient, _opts, tenantId, ct) || await IdentityTenantPurgePartition.IsFenced(Table(), tenantId, _opts.ApiCredentialsPk(tenantId), ct)) return [];
             var pk = _opts.ApiCredentialsPk(tenantId);
             var list = new List<ApiCredentialRecord>();
             await foreach (var entity in Table().QueryAsync<ApiCredentialEntity>(
@@ -63,6 +64,7 @@ public sealed class AzureTableApiCredentialStore : IApiCredentialStore
     {
         try
         {
+            if (await IdentityTenantPurgePartition.HasTenantFence(_serviceClient, _opts, tenantId, ct) || await IdentityTenantPurgePartition.IsFenced(Table(), tenantId, _opts.ApiCredentialsPk(tenantId), ct)) return null;
             var response = await Table()
                 .GetEntityIfExistsAsync<ApiCredentialEntity>(
                     _opts.ApiCredentialsPk(tenantId),
@@ -96,8 +98,9 @@ public sealed class AzureTableApiCredentialStore : IApiCredentialStore
                     entity.AllowedAgentKeysCsv = JoinStrings(credential.AllowedAgentKeys ?? Array.Empty<string>());
                     entity.RoleIdsCsv = JoinGuids(credential.RoleIds);
                     entity.RoleNamesCsv = JoinStrings(credential.RoleNames);
+                    entity.RestrictionsJson = SerializeRestrictions(credential.Restrictions);
                     entity.ExpiresUtc = credential.ExpiresUtc;
-                    await Table().UpdateEntityAsync(entity, entity.ETag, TableUpdateMode.Replace, ct).ConfigureAwait(false);
+                    await IdentityTenantPurgePartition.Update(Table(), entity, entity.ETag, TableUpdateMode.Replace, _opts.RequireTenantPurgeFencing, ct).ConfigureAwait(false);
                     return Map(entity);
                 }
                 catch (RequestFailedException ex) when (ex.Status == 412 && attempt < 4)
@@ -129,7 +132,7 @@ public sealed class AzureTableApiCredentialStore : IApiCredentialStore
                     var entity = await RequireEntityAsync(tenantId, credentialId, ct).ConfigureAwait(false);
                     entity.RoleIdsCsv = JoinGuids(roleIds);
                     entity.RoleNamesCsv = JoinStrings(roleNames);
-                    await Table().UpdateEntityAsync(entity, entity.ETag, TableUpdateMode.Replace, ct).ConfigureAwait(false);
+                    await IdentityTenantPurgePartition.Update(Table(), entity, entity.ETag, TableUpdateMode.Replace, _opts.RequireTenantPurgeFencing, ct).ConfigureAwait(false);
                     return Map(entity);
                 }
                 catch (RequestFailedException ex) when (ex.Status == 412 && attempt < 4)
@@ -164,7 +167,7 @@ public sealed class AzureTableApiCredentialStore : IApiCredentialStore
                     entity.RevokedUtc = null;
                     entity.RevokedByUserId = null;
                     entity.RevocationReason = null;
-                    await Table().UpdateEntityAsync(entity, entity.ETag, TableUpdateMode.Replace, ct).ConfigureAwait(false);
+                    await IdentityTenantPurgePartition.Update(Table(), entity, entity.ETag, TableUpdateMode.Replace, _opts.RequireTenantPurgeFencing, ct).ConfigureAwait(false);
                     return Map(entity);
                 }
                 catch (RequestFailedException ex) when (ex.Status == 412 && attempt < 4)
@@ -197,7 +200,7 @@ public sealed class AzureTableApiCredentialStore : IApiCredentialStore
                     entity.RevokedUtc ??= DateTimeOffset.UtcNow;
                     entity.RevokedByUserId ??= revokedByUserId?.ToString("D");
                     entity.RevocationReason = string.IsNullOrWhiteSpace(reason) ? entity.RevocationReason : reason.Trim();
-                    await Table().UpdateEntityAsync(entity, entity.ETag, TableUpdateMode.Replace, ct).ConfigureAwait(false);
+                    await IdentityTenantPurgePartition.Update(Table(), entity, entity.ETag, TableUpdateMode.Replace, _opts.RequireTenantPurgeFencing, ct).ConfigureAwait(false);
                     return Map(entity);
                 }
                 catch (RequestFailedException ex) when (ex.Status == 412 && attempt < 4)
@@ -228,7 +231,7 @@ public sealed class AzureTableApiCredentialStore : IApiCredentialStore
                     entity.RevokedUtc = null;
                     entity.RevokedByUserId = null;
                     entity.RevocationReason = null;
-                    await Table().UpdateEntityAsync(entity, entity.ETag, TableUpdateMode.Replace, ct).ConfigureAwait(false);
+                    await IdentityTenantPurgePartition.Update(Table(), entity, entity.ETag, TableUpdateMode.Replace, _opts.RequireTenantPurgeFencing, ct).ConfigureAwait(false);
                     return Map(entity);
                 }
                 catch (RequestFailedException ex) when (ex.Status == 412 && attempt < 4)
@@ -260,7 +263,7 @@ public sealed class AzureTableApiCredentialStore : IApiCredentialStore
                     var entity = await RequireEntityAsync(tenantId, credentialId, ct).ConfigureAwait(false);
                     entity.LastUsedUtc = usedUtc;
                     entity.LastUsedIp = string.IsNullOrWhiteSpace(ipAddress) ? entity.LastUsedIp : ipAddress.Trim();
-                    await Table().UpdateEntityAsync(entity, entity.ETag, TableUpdateMode.Replace, ct).ConfigureAwait(false);
+                    await IdentityTenantPurgePartition.Update(Table(), entity, entity.ETag, TableUpdateMode.Replace, _opts.RequireTenantPurgeFencing, ct).ConfigureAwait(false);
                     return;
                 }
                 catch (RequestFailedException ex) when (ex.Status == 412 && attempt < 4)
@@ -307,6 +310,7 @@ public sealed class AzureTableApiCredentialStore : IApiCredentialStore
             SecretHash = credential.SecretHash,
             RoleNamesCsv = JoinStrings(credential.RoleNames),
             RoleIdsCsv = JoinGuids(credential.RoleIds),
+            RestrictionsJson = SerializeRestrictions(credential.Restrictions),
             CreatedUtc = credential.CreatedUtc,
             CreatedByUserId = credential.CreatedByUserId?.ToString("D"),
             ExpiresUtc = credential.ExpiresUtc,
@@ -341,7 +345,41 @@ public sealed class AzureTableApiCredentialStore : IApiCredentialStore
             IsDeleted: entity.IsDeleted,
             Description: entity.Description,
             AgentDisplayName: entity.AgentDisplayName,
-            AllowedAgentKeys: SplitStrings(entity.AllowedAgentKeysCsv));
+            AllowedAgentKeys: SplitStrings(entity.AllowedAgentKeysCsv),
+            Restrictions: DeserializeRestrictions(entity.RestrictionsJson));
+
+    // Restrictions are stored as JSON rather than CSV so a value can never be split ambiguously.
+    // Null keeps the column absent for unrestricted credentials, as on rows written before 2.18.0.
+    private static string? SerializeRestrictions(IReadOnlyList<string>? restrictions)
+    {
+        var values = (restrictions ?? Array.Empty<string>())
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Select(x => x.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        return values.Length == 0 ? null : System.Text.Json.JsonSerializer.Serialize(values);
+    }
+
+    // Unreadable stored data fails closed: it becomes the marker that resolves to "permits nothing",
+    // rather than throwing on the authentication path or reading as unrestricted.
+    private static IReadOnlyList<string> DeserializeRestrictions(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return Array.Empty<string>();
+
+        try
+        {
+            var values = System.Text.Json.JsonSerializer.Deserialize<string?[]>(json);
+            if (values is null)
+                return [ApiCredentialRestrictions.UnreadableMarker];
+
+            return values.Select(x => string.IsNullOrWhiteSpace(x) ? ApiCredentialRestrictions.UnreadableMarker : x.Trim()).ToList();
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return [ApiCredentialRestrictions.UnreadableMarker];
+        }
+    }
 
     private static string JoinStrings(IEnumerable<string> values)
         => string.Join(",", values.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Distinct(StringComparer.OrdinalIgnoreCase));

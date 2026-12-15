@@ -63,6 +63,7 @@ public sealed class ApiCredentialService : IApiCredentialService
         var allowedAgentKeys = NormalizeRoleNames(request.AllowedAgentKeys);
         var roleIds = NormalizeRoleIds(request.RoleIds);
         var roleNames = NormalizeRoleNames(request.RoleNames);
+        var restrictions = NormalizeRestrictions(request.Restrictions);
 
         if (request.ExpiresUtc is { } expires && expires <= DateTimeOffset.UtcNow)
             throw new IdentityValidationException("expiresUtc must be in the future.");
@@ -95,7 +96,8 @@ public sealed class ApiCredentialService : IApiCredentialService
             IsDeleted: false,
             Description: description,
             AgentDisplayName: agentDisplayName,
-            AllowedAgentKeys: allowedAgentKeys);
+            AllowedAgentKeys: allowedAgentKeys,
+            Restrictions: restrictions);
 
         var created = await _store.CreateAsync(record, ct).ConfigureAwait(false);
         return new CreateApiCredentialResult
@@ -179,7 +181,11 @@ public sealed class ApiCredentialService : IApiCredentialService
             AllowedAgentKeys = NormalizeRoleNames(request.AllowedAgentKeys),
             RoleIds = resolved.RoleIds,
             RoleNames = resolved.RoleNames,
-            ExpiresUtc = request.ExpiresUtc
+            ExpiresUtc = request.ExpiresUtc,
+            // Null keeps the existing ceilings: a caller that does not mention restrictions cannot drop them.
+            Restrictions = request.Restrictions is null
+                ? existing.Restrictions ?? Array.Empty<string>()
+                : NormalizeRestrictions(request.Restrictions)
         };
 
         if (updated.ExpiresUtc is { } expires && expires <= DateTimeOffset.UtcNow)
@@ -440,6 +446,11 @@ public sealed class ApiCredentialService : IApiCredentialService
             .Where(x => x != Guid.Empty)
             .Distinct()
             .ToList();
+
+    private static IReadOnlyList<string> NormalizeRestrictions(IEnumerable<string>? restrictions)
+        => ApiCredentialRestrictions.TryNormalizeAll(restrictions, out var normalized, out var error)
+            ? normalized
+            : throw new IdentityValidationException(error ?? "restrictions are invalid.");
 
     private static IReadOnlyList<string> NormalizeRoleNames(IEnumerable<string>? roleNames)
         => (roleNames ?? Array.Empty<string>())

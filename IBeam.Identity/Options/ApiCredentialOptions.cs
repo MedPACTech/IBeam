@@ -11,6 +11,21 @@ public sealed class ApiCredentialOptions
     public string AuthorizationSchemeName { get; set; } = "ApiKey";
     public List<ApiCredentialRoleCatalogEntryOptions> RoleCatalog { get; set; } = [];
     public List<ApiScopeCatalogEntryOptions> ScopeCatalog { get; set; } = [];
+
+    /// <summary>
+    /// What happens at startup when an app-registered <see cref="ScopeCatalog"/> entry is not required
+    /// by any endpoint policy (for example through <c>RequireApiCredentialScope</c>). Such an entry can
+    /// be ticked on a key but restricts nothing. Defaults to <see cref="UnenforcedScopeHandling.Warn"/>.
+    /// </summary>
+    public UnenforcedScopeHandling UnenforcedScopeHandling { get; set; } = UnenforcedScopeHandling.Warn;
+
+    /// <summary>
+    /// Migration bridge for ceilings stored as role names before credentials had restrictions, such as
+    /// <c>library-read:</c>. A role name starting with one of these prefixes is also emitted as a
+    /// restriction claim. Its role claims are unchanged, so existing readers keep working. Empty by default.
+    /// </summary>
+    public List<string> RestrictionRoleNamePrefixes { get; set; } = [];
+
     public List<string> DeniedCredentialRoleNames { get; set; } =
     [
         "Owner",
@@ -38,6 +53,13 @@ public sealed class ApiCredentialOptions
             .Select(x => x.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+        RestrictionRoleNamePrefixes = (RestrictionRoleNamePrefixes ?? [])
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Select(x => x.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (RestrictionRoleNamePrefixes.Any(x => !x.EndsWith(':')))
+            throw new InvalidOperationException($"{SectionName}:{nameof(RestrictionRoleNamePrefixes)} entries must end with ':', for example 'library-read:'.");
 
         RoleCatalog = RoleCatalog
             .Where(x => !string.IsNullOrWhiteSpace(x.Name))
@@ -64,6 +86,19 @@ public sealed class ApiCredentialOptions
 
     private static string Normalize(string? value, string fallback)
         => string.IsNullOrWhiteSpace(value) ? fallback : value.Trim();
+}
+
+/// <summary>How the Identity API treats scope-catalog entries that no endpoint policy enforces.</summary>
+public enum UnenforcedScopeHandling
+{
+    /// <summary>Log a startup warning naming each unenforced entry. The host still starts.</summary>
+    Warn = 0,
+
+    /// <summary>Fail startup while any app-registered entry is unenforced.</summary>
+    Fail = 1,
+
+    /// <summary>Do not check. The catalog is then advisory for entries the app does not enforce.</summary>
+    Ignore = 2
 }
 
 public sealed class ApiScopeCatalogEntryOptions
@@ -107,6 +142,12 @@ public sealed class ApiCredentialOptionsBuilder
     }
 
     public ApiCredentialScopeCatalogBuilder Scopes { get; }
+
+    public UnenforcedScopeHandling UnenforcedScopeHandling
+    {
+        get => _options.UnenforcedScopeHandling;
+        set => _options.UnenforcedScopeHandling = value;
+    }
 }
 
 public sealed class ApiCredentialScopeCatalogBuilder

@@ -87,7 +87,43 @@ public sealed class ApiCredentialPrincipalFactory : IApiCredentialPrincipalFacto
             claims.Add(new Claim("role_id", value));
         }
 
+        foreach (var restriction in ResolveRestrictionClaims(credential))
+            claims.Add(new Claim(ApiCredentialRestrictions.ClaimType, restriction));
+
         return new ClaimsPrincipal(new ClaimsIdentity(claims, _options.AuthorizationSchemeName, "name", "role"));
+    }
+
+    // Restrictions travel on their own claim type, never on a grant claim type. A stored value that
+    // cannot be read is passed through as the unreadable marker so the resolved set permits nothing,
+    // instead of throwing on the authentication path or silently dropping a ceiling.
+    private IEnumerable<string> ResolveRestrictionClaims(ApiCredentialRecord credential)
+    {
+        var values = new List<string>();
+        foreach (var restriction in credential.Restrictions ?? Array.Empty<string>())
+        {
+            if (string.IsNullOrWhiteSpace(restriction))
+                continue;
+            values.Add(ApiCredentialRestrictions.TryNormalize(restriction, out var normalized, out _)
+                ? normalized
+                : ApiCredentialRestrictions.UnreadableMarker);
+        }
+
+        // Opt-in bridge for ceilings stored as role names before restrictions existed. The role claims
+        // above are unchanged; the matching role names are additionally read as restrictions.
+        foreach (var prefix in _options.RestrictionRoleNamePrefixes)
+        {
+            foreach (var roleName in credential.RoleNames.Where(x => !string.IsNullOrWhiteSpace(x)))
+            {
+                var trimmed = roleName.Trim();
+                if (!trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                values.Add(ApiCredentialRestrictions.TryNormalize(trimmed, out var normalized, out _)
+                    ? normalized
+                    : ApiCredentialRestrictions.UnreadableMarker);
+            }
+        }
+
+        return values.Distinct(StringComparer.Ordinal);
     }
 
     private static bool TryConsumePrefix(string value, string prefix, out string remainder)

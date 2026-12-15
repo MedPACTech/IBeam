@@ -553,6 +553,48 @@ Example response item:
 }
 ```
 
+#### What IBeam does, and does not do, with a registered scope
+
+Registering an entry with `AddModule`/`AddTool` makes it **assignable and visible**. It does not, by itself, stop a key from reaching anything.
+
+IBeam **does**:
+
+- list the entry in the scope catalog so a person can tick it when minting or editing a key;
+- carry a ticked entry on every request the key makes: `api-scope:{key}` as a role claim plus `{key}` as a `scope` claim for a module, `tool:{key}` as a role claim plus `{key}` as a `tool` claim for a tool;
+- enforce an entry **on any route whose policy requires it**, through one of:
+  - `policy.RequireApiCredentialScope("api-scope:workspaces")` or `options.AddApiCredentialScopePolicy(name, scope, schemes)`. These are claim-based and use the same matcher as the MCP route and agent tools (`IBeam.Ai.CredentialGrantClaims`). They work for API keys and OAuth/MCP tokens, matching is exact and case-insensitive, and `*` patterns are not expanded;
+  - `[Authorize(Policy = "RequireApiScope:{key}")]` / `"RequireTool:{key}"`. These are store-backed and read the key's live access context, which understands `api-scope:*` wildcards. They apply to API-key callers only;
+  - `IApiCredentialAccessService.RequireApiScopeAsync(...)` in your own service code;
+- check at startup that every app-registered entry is required by some endpoint policy (see below).
+
+IBeam **does not**:
+
+- enforce an entry on routes that do not ask for it. A route that only requires an authenticated caller lets any key through, whatever was ticked;
+- infer which of your routes belong to which module;
+- see checks you perform in your own code when it runs the startup check;
+- check IBeam's own built-in catalog entries at startup (only entries your app registers).
+
+**Unenforced-entry check.** After the host has started, the Identity API compares the app-registered catalog with the scopes that endpoint policies require. A module entry counts as enforced if a policy requires `api-scope:{key}` or `module:{key}`; a tool entry if one requires `tool:{key}`. Behaviour is set by `IBeam:Identity:ApiCredentials:UnenforcedScopeHandling` (or `options.UnenforcedScopeHandling`):
+
+| Value | Effect |
+| --- | --- |
+| `Warn` (default) | Logs one warning naming every unenforced entry. The host still starts. |
+| `Fail` | Startup fails while any entry is unenforced. Use this when every entry is enforced by policies. |
+| `Ignore` | No check. Use this if you enforce entries only in your own code, and treat the catalog as advisory for anything you have not wired up. |
+
+```csharp
+builder.Services.AddAuthorization(options =>
+{
+    options.AddApiCredentialScopePolicy("workspaces", "api-scope:workspaces", "ApiKey");
+});
+
+app.MapGet("/api/workspaces", ListWorkspaces).RequireAuthorization("workspaces");
+app.MapGet("/api/exports", ListExports)
+    .RequireAuthorization(policy => policy.RequireAuthenticatedUser().RequireApiCredentialScope("api-scope:exports"));
+```
+
+A key without the scope receives **403** on those routes; an unauthenticated caller receives 401.
+
 ### Tenant-Scoped Credential Management
 
 The existing `/api/api-credentials` routes still work for the current tenant in the caller's token. New tenant-scoped routes are also available:
@@ -771,7 +813,14 @@ role = tool:mcp
 scope = work
 tool = mcp
 allowed_agent_key = codex
+api_restriction = library-read:private   (only when the key carries restrictions)
 ```
+
+### API Credential Restrictions
+
+Since 2.18.0 a credential can carry **restrictions**: ceilings fixed by whoever manages the key, such as `library-read:private`, that narrow what it may reach whatever roles it holds. They are a separate `restrictions` field on create/update requests and on `ApiCredentialInfo`, the access context and introspection, stored apart from roles and never changed by role, access or agent updates. On the request they travel as `api_restriction` claims, which are **not** grant claims: a restriction can never satisfy a required scope, role or permission.
+
+IBeam resolves them fail-closed (`ApiCredentialRestrictions.FromPrincipal(User)`): restrictions on one dimension intersect, and a contradiction or an unreadable value permits nothing. Your app applies the result on its own data path. See [docs/api-credential-restrictions.md](../docs/api-credential-restrictions.md) for the format, rules, the design decision and migration from ceilings stored as role names.
 
 ### API Credential Authorization Policies
 
@@ -1760,3 +1809,5 @@ Agents should keep controllers thin. Identity API controllers should expose serv
 IBM-0112 versioned tenant membership/role administration, concurrent final-administrator protection and required customer access enforcement: [lifecycle contract](../docs/management/customer-membership-lifecycle.md).
 
 For an explicitly host-owned IIdentityCommunicationSender (for example a private local outbox), register the sender first, then call AddIBeamIdentityApiWithCommunicationSender(configuration). It shares the normal API/JWT/session pipeline and does not install optional Azure communication providers. AddIBeamIdentityApi keeps its existing default composition. The host remains responsible for real delivery, and OTP/recipient verification is unchanged.
+
+IBM-0140 adds optional native atomic membership/event intent and leased, bounded at-least-once dispatch with explicit durable receiver registration. Original actor/operation/sequence payloads are immutable; native owner/admin and purge fences remain active. Defaults install no emitter/delivery claim. See [membership lifecycle events](../docs/management/membership-lifecycle-events.md) for scope, enrollment, startup, actor capture and recovery.
