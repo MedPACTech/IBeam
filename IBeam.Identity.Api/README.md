@@ -553,6 +553,48 @@ Example response item:
 }
 ```
 
+#### What IBeam does, and does not do, with a registered scope
+
+Registering an entry with `AddModule`/`AddTool` makes it **assignable and visible**. It does not, by itself, stop a key from reaching anything.
+
+IBeam **does**:
+
+- list the entry in the scope catalog so a person can tick it when minting or editing a key;
+- carry a ticked entry on every request the key makes: `api-scope:{key}` as a role claim plus `{key}` as a `scope` claim for a module, `tool:{key}` as a role claim plus `{key}` as a `tool` claim for a tool;
+- enforce an entry **on any route whose policy requires it**, through one of:
+  - `policy.RequireApiCredentialScope("api-scope:workspaces")` or `options.AddApiCredentialScopePolicy(name, scope, schemes)`. These are claim-based and use the same matcher as the MCP route and agent tools (`IBeam.Ai.CredentialGrantClaims`). They work for API keys and OAuth/MCP tokens, matching is exact and case-insensitive, and `*` patterns are not expanded;
+  - `[Authorize(Policy = "RequireApiScope:{key}")]` / `"RequireTool:{key}"`. These are store-backed and read the key's live access context, which understands `api-scope:*` wildcards. They apply to API-key callers only;
+  - `IApiCredentialAccessService.RequireApiScopeAsync(...)` in your own service code;
+- check at startup that every app-registered entry is required by some endpoint policy (see below).
+
+IBeam **does not**:
+
+- enforce an entry on routes that do not ask for it. A route that only requires an authenticated caller lets any key through, whatever was ticked;
+- infer which of your routes belong to which module;
+- see checks you perform in your own code when it runs the startup check;
+- check IBeam's own built-in catalog entries at startup (only entries your app registers).
+
+**Unenforced-entry check.** After the host has started, the Identity API compares the app-registered catalog with the scopes that endpoint policies require. A module entry counts as enforced if a policy requires `api-scope:{key}` or `module:{key}`; a tool entry if one requires `tool:{key}`. Behaviour is set by `IBeam:Identity:ApiCredentials:UnenforcedScopeHandling` (or `options.UnenforcedScopeHandling`):
+
+| Value | Effect |
+| --- | --- |
+| `Warn` (default) | Logs one warning naming every unenforced entry. The host still starts. |
+| `Fail` | Startup fails while any entry is unenforced. Use this when every entry is enforced by policies. |
+| `Ignore` | No check. Use this if you enforce entries only in your own code, and treat the catalog as advisory for anything you have not wired up. |
+
+```csharp
+builder.Services.AddAuthorization(options =>
+{
+    options.AddApiCredentialScopePolicy("workspaces", "api-scope:workspaces", "ApiKey");
+});
+
+app.MapGet("/api/workspaces", ListWorkspaces).RequireAuthorization("workspaces");
+app.MapGet("/api/exports", ListExports)
+    .RequireAuthorization(policy => policy.RequireAuthenticatedUser().RequireApiCredentialScope("api-scope:exports"));
+```
+
+A key without the scope receives **403** on those routes; an unauthenticated caller receives 401.
+
 ### Tenant-Scoped Credential Management
 
 The existing `/api/api-credentials` routes still work for the current tenant in the caller's token. New tenant-scoped routes are also available:
