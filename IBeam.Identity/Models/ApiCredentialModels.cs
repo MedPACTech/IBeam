@@ -23,7 +23,8 @@ public sealed record ApiCredentialRecord(
     bool IsDeleted,
     string? Description = null,
     string? AgentDisplayName = null,
-    IReadOnlyList<string>? AllowedAgentKeys = null)
+    IReadOnlyList<string>? AllowedAgentKeys = null,
+    IReadOnlyList<string>? Restrictions = null)
 {
     public bool IsActive(DateTimeOffset now) =>
         !IsDeleted &&
@@ -51,9 +52,10 @@ public sealed record ApiCredentialInfo(
     bool IsDeleted,
     string? Description = null,
     string? AgentDisplayName = null,
-    IReadOnlyList<string>? AllowedAgentKeys = null)
+    IReadOnlyList<string>? AllowedAgentKeys = null,
+    IReadOnlyList<string>? Restrictions = null)
 {
-    public bool IsActive => !IsDeleted && RevokedUtc is null && (ExpiresUtc is null || ExpiresUtc > DateTimeOffset.UtcNow);
+    public bool IsActive =>!IsDeleted && RevokedUtc is null && (ExpiresUtc is null || ExpiresUtc > DateTimeOffset.UtcNow);
 
     public static ApiCredentialInfo FromRecord(ApiCredentialRecord record) =>
         new(
@@ -76,7 +78,8 @@ public sealed record ApiCredentialInfo(
             record.IsDeleted,
             record.Description,
             record.AgentDisplayName,
-            record.AllowedAgentKeys ?? Array.Empty<string>());
+            record.AllowedAgentKeys ?? Array.Empty<string>(),
+            record.Restrictions ?? Array.Empty<string>());
 }
 
 public sealed class CreateApiCredentialRequest
@@ -89,6 +92,12 @@ public sealed class CreateApiCredentialRequest
     public List<string> RoleNames { get; set; } = [];
     public List<Guid> RoleIds { get; set; } = [];
     public DateTimeOffset? ExpiresUtc { get; set; }
+
+    /// <summary>
+    /// Ceilings on the key, such as <c>library-read:private</c>. Stored and returned separately from
+    /// roles; see <see cref="ApiCredentialRestrictions"/>.
+    /// </summary>
+    public List<string> Restrictions { get; set; } = [];
 }
 
 public sealed class CreateApiCredentialResult
@@ -107,6 +116,12 @@ public sealed class UpdateApiCredentialRequest
     public List<string> RoleNames { get; set; } = [];
     public List<Guid> RoleIds { get; set; } = [];
     public DateTimeOffset? ExpiresUtc { get; set; }
+
+    /// <summary>
+    /// Replaces the key's restrictions when set; <c>null</c> (or omitted) keeps them unchanged, and an
+    /// empty list removes them. Role, access and agent updates never change restrictions.
+    /// </summary>
+    public List<string>? Restrictions { get; set; }
 }
 
 public sealed class UpdateApiCredentialRolesRequest
@@ -174,7 +189,8 @@ public sealed record ApiCredentialAccessContextDto(
     IReadOnlyList<string> Tools,
     IReadOnlyList<string> AllowedAgentKeys,
     IReadOnlyDictionary<string, IReadOnlyList<ApiCredentialResourceAccessDto>> Resources,
-    ApiCredentialAccessCapabilitiesDto Capabilities);
+    ApiCredentialAccessCapabilitiesDto Capabilities,
+    IReadOnlyList<string>? Restrictions = null);
 
 public sealed record ApiCredentialResourceAccessDto(
     string ResourceId,
@@ -215,6 +231,7 @@ public sealed class ApiCredentialIntrospectionResult
     public string? AgentKey { get; set; }
     public IReadOnlyList<string> RoleNames { get; set; } = [];
     public IReadOnlyList<Guid> RoleIds { get; set; } = [];
+    public IReadOnlyList<string> Restrictions { get; set; } = [];
     public DateTimeOffset? ExpiresUtc { get; set; }
     public string ApiSubjectType { get; set; } = "credential";
     public string? FailureReason { get; set; }

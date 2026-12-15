@@ -813,7 +813,14 @@ role = tool:mcp
 scope = work
 tool = mcp
 allowed_agent_key = codex
+api_restriction = library-read:private   (only when the key carries restrictions)
 ```
+
+### API Credential Restrictions
+
+Since 2.18.0 a credential can carry **restrictions**: ceilings fixed by whoever manages the key, such as `library-read:private`, that narrow what it may reach whatever roles it holds. They are a separate `restrictions` field on create/update requests and on `ApiCredentialInfo`, the access context and introspection, stored apart from roles and never changed by role, access or agent updates. On the request they travel as `api_restriction` claims, which are **not** grant claims: a restriction can never satisfy a required scope, role or permission.
+
+IBeam resolves them fail-closed (`ApiCredentialRestrictions.FromPrincipal(User)`): restrictions on one dimension intersect, and a contradiction or an unreadable value permits nothing. Your app applies the result on its own data path. See [docs/api-credential-restrictions.md](../docs/api-credential-restrictions.md) for the format, rules, the design decision and migration from ceilings stored as role names.
 
 ### API Credential Authorization Policies
 

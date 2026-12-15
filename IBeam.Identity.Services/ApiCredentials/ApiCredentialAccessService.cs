@@ -104,7 +104,8 @@ public sealed class ApiCredentialAccessService : IApiCredentialAccessService
             Capabilities: new ApiCredentialAccessCapabilitiesDto(
                 CanUseMcp: ContainsWildcardOrValue(normalized.Tools, "mcp"),
                 CanAccessWorkApi: ContainsWildcardOrValue(normalized.ApiScopes, "work"),
-                CanActAsRequestedAgent: canActAsRequestedAgent));
+                CanActAsRequestedAgent: canActAsRequestedAgent),
+            Restrictions: credential.Restrictions ?? Array.Empty<string>());
 
         foreach (var provider in _ruleProviders)
         {
@@ -216,7 +217,8 @@ public sealed class ApiCredentialAccessService : IApiCredentialAccessService
                         null,
                         false,
                         AgentDisplayName: context.AgentDisplayName,
-                        AllowedAgentKeys: context.AllowedAgentKeys),
+                        AllowedAgentKeys: context.AllowedAgentKeys,
+                        Restrictions: context.Restrictions),
                     context,
                     null,
                     resourceType.Trim(),
