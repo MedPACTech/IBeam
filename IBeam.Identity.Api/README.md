@@ -1756,3 +1756,15 @@ public sealed class PatientController : ControllerBase
 - Consuming API migration prompt: [`../IBeam.AI.Enablement/examples/consuming-api-migration-prompt.md`](../IBeam.AI.Enablement/examples/consuming-api-migration-prompt.md)
 
 Agents should keep controllers thin. Identity API controllers should expose service behavior, not duplicate service-layer auth, tenant, role, grant, or audit rules.
+
+## Host-managed communication providers
+
+The existing `AddIBeamIdentityApi(configuration)` overload keeps registering the Azure Communications email and SMS providers, including their startup credential validation.
+
+Hosts that intentionally supply their own communication services can instead call:
+
+```csharp
+services.AddIBeamIdentityApi(configuration, registerCommunicationProviders: false);
+```
+
+This omits only the two concrete Azure provider registrations and their associated provider validators. Generic communication defaults, identity stores, OTP/password/OAuth/session services, JWT validation and authorization wiring are unchanged. The host remains responsible for valid generic communication defaults and any desired `IEmailService` or `ISmsService`. Existing host registrations are retained. The identity communication adapter fails closed when a requested channel has no service; this option does not simulate successful delivery or authentication.

@@ -28,13 +28,27 @@ public static class ServiceCollectionExtensions
     public static IServiceCollection AddIBeamIdentityApi(
         this IServiceCollection services,
         IConfiguration configuration)
+        => services.AddIBeamIdentityApi(configuration, registerCommunicationProviders: true);
+
+    /// <summary>
+    /// Registers the canonical identity API. Hosts supplying their own communication
+    /// services can omit the concrete Azure email/SMS providers and their validators.
+    /// Generic communication defaults and all identity/authentication wiring remain enabled.
+    /// </summary>
+    public static IServiceCollection AddIBeamIdentityApi(
+        this IServiceCollection services,
+        IConfiguration configuration,
+        bool registerCommunicationProviders)
     {
         services.AddIBeamCommunications(configuration);
         services.AddIBeamIdentityAzureTable(configuration);
         services.AddIBeamIdentityServices(configuration);
 
-        services.AddIBeamCommunicationsSmsAzure(configuration);
-        services.AddIBeamAzureCommunicationsEmail(configuration);
+        if (registerCommunicationProviders)
+        {
+            services.AddIBeamCommunicationsSmsAzure(configuration);
+            services.AddIBeamAzureCommunicationsEmail(configuration);
+        }
         services.AddScoped<IIdentityCommunicationSender, IdentityCommunicationAdapter>();
 
         services.AddIBeamIdentityAuthOtpService();
